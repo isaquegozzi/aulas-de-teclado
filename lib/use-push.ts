@@ -1,7 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { VAPID_PUBLIC_KEY } from "@/lib/push-client-const";
+import {
+  VAPID_PUBLIC_KEY,
+  urlBase64ToUint8Array,
+} from "@/lib/push-client-const";
 
 declare global {
   interface Window {
@@ -46,6 +49,13 @@ export function usePushSubscription(studentId?: string) {
   async function enable() {
     setError(null);
     try {
+      if (!VAPID_PUBLIC_KEY) {
+        setError(
+          "Notificações push não configuradas (NEXT_PUBLIC_VAPID_PUBLIC_KEY ausente)."
+        );
+        return false;
+      }
+
       const permission = await Notification.requestPermission();
       if (permission !== "granted") {
         setError("Permissão de notificação negada.");
@@ -58,7 +68,7 @@ export function usePushSubscription(studentId?: string) {
       if (!sub) {
         sub = await reg.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: VAPID_PUBLIC_KEY,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) as BufferSource,
         });
       }
 
@@ -70,7 +80,10 @@ export function usePushSubscription(studentId?: string) {
           studentId,
         }),
       });
-      if (!res.ok) throw new Error("Falha ao salvar inscrição");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || "Falha ao salvar inscrição");
+      }
       setEnabled(true);
       return true;
     } catch (e) {
@@ -84,12 +97,31 @@ export function usePushSubscription(studentId?: string) {
     try {
       const reg = await getRegistration();
       const sub = await reg?.pushManager.getSubscription();
-      if (sub) await sub.unsubscribe();
-      await fetch("/api/push/unsubscribe", { method: "POST" });
+      const endpoint = sub?.endpoint;
+
+      if (endpoint) {
+        const res = await fetch("/api/push/unsubscribe", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint }),
+        });
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(
+            data.error || "Falha ao remover inscrição de notificação"
+          );
+        }
+      }
+
+      if (sub) {
+        await sub.unsubscribe();
+      }
       setEnabled(false);
       return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Erro ao desativar notificações");
+      setError(
+        e instanceof Error ? e.message : "Erro ao desativar notificações"
+      );
       return false;
     }
   }

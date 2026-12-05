@@ -12,10 +12,17 @@ export default function ConfigClient() {
 
   const load = useCallback(async () => {
     const subsRes = await fetch("/api/push/subs");
-    setSubs(await subsRes.json());
+    if (!subsRes.ok) return;
+    const data = await subsRes.json();
+    if (Array.isArray(data)) setSubs(data);
   }, []);
 
   useEffect(() => { void load(); }, [load]);
+
+  async function handleTogglePush() {
+    const ok = enabled ? await disable() : await enable();
+    if (ok) void load();
+  }
 
   return (
     <div className="space-y-6">
@@ -32,7 +39,7 @@ export default function ConfigClient() {
           </p>
         ) : (
           <div className="flex flex-wrap items-center gap-3">
-            <button onClick={enabled ? disable : enable} className={enabled ? "stripe-btn-secondary" : "stripe-btn-primary"}>
+            <button type="button" onClick={() => void handleTogglePush()} className={enabled ? "stripe-btn-secondary" : "stripe-btn-primary"}>
               {enabled ? "Desativar neste dispositivo" : "Ativar neste dispositivo"}
             </button>
             <span className="text-sm" style={{ color: enabled ? "#059669" : "#9ca3af" }}>

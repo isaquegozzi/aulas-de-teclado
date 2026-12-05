@@ -1,22 +1,36 @@
 import webpush from "web-push";
 import { prisma } from "@/lib/prisma";
 
-const vapidKeys = {
-  publicKey: process.env.VAPID_PUBLIC_KEY || "",
-  privateKey: process.env.VAPID_PRIVATE_KEY || "",
-  subject: process.env.VAPID_SUBJECT || "mailto:contato@aulas.com",
-};
+function getVapidConfig() {
+  const publicKey = (
+    process.env.VAPID_PUBLIC_KEY ||
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
+    ""
+  ).trim();
+  const privateKey = (process.env.VAPID_PRIVATE_KEY || "").trim();
+  const subject = (
+    process.env.VAPID_SUBJECT || "mailto:contato@aulas.com"
+  ).trim();
 
-function ensureVapidDetails() {
-  if (vapidKeys.publicKey && vapidKeys.privateKey) {
-    webpush.setVapidDetails(vapidKeys.subject, vapidKeys.publicKey, vapidKeys.privateKey);
-    return true;
-  }
-  return false;
+  return { publicKey, privateKey, subject };
 }
 
-export const VAPID_PUBLIC_KEY = vapidKeys.publicKey;
-const VAPID_CONFIGURED = ensureVapidDetails();
+function ensureVapidDetails(): boolean {
+  const { publicKey, privateKey, subject } = getVapidConfig();
+  if (!publicKey || !privateKey) {
+    return false;
+  }
+  try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function getVapidPublicKey(): string {
+  return getVapidConfig().publicKey;
+}
 
 export type PushPayload = {
   title: string;
@@ -30,7 +44,9 @@ export async function sendPushToSubscription(
   sub: { endpoint: string; p256dh: string; auth: string },
   payload: PushPayload
 ) {
-  if (!VAPID_CONFIGURED) return { ok: false as const, stale: false as const, code: 500 };
+  if (!ensureVapidDetails()) {
+    return { ok: false as const, stale: false as const, code: 500 };
+  }
   try {
     await webpush.sendNotification(
       {
@@ -44,7 +60,9 @@ export async function sendPushToSubscription(
   } catch (err: unknown) {
     const code = (err as { statusCode?: number })?.statusCode;
     if (code === 404 || code === 410) {
-      await prisma.pushSubscription.deleteMany({ where: { endpoint: sub.endpoint } });
+      await prisma.pushSubscription.deleteMany({
+        where: { endpoint: sub.endpoint },
+      });
       return { ok: false as const, stale: true as const, code };
     }
     return { ok: false as const, stale: false as const, code: code ?? 500 };

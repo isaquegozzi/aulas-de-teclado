@@ -86,6 +86,14 @@ export default function StudentDetail({ studentId, onClose, onChanged }: Props) 
     onChanged();
   }
 
+  async function handleTogglePush() {
+    const ok = enabled ? await disable() : await enable();
+    if (ok) {
+      void load();
+      onChanged();
+    }
+  }
+
   async function sendTest() {
     setTestResult(null);
     const res = await fetch("/api/push/test", {
@@ -147,7 +155,7 @@ export default function StudentDetail({ studentId, onClose, onChanged }: Props) 
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center gap-3">
-                  <button onClick={enabled ? disable : enable} className={enabled ? "stripe-btn-secondary" : "stripe-btn-primary"}>
+                  <button type="button" onClick={() => void handleTogglePush()} className={enabled ? "stripe-btn-secondary" : "stripe-btn-primary"}>
                     {enabled ? "Desativar notificações" : "Ativar notificações"}
                   </button>
                   <span className="text-xs" style={{ color: enabled ? "#059669" : "#9ca3af" }}>
