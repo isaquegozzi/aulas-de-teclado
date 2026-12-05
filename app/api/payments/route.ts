@@ -1,8 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
+import { PaymentStatus } from "@/lib/generated/prisma/enums";
+import { requireApiSession } from "@/lib/auth";
+import {
+  getPrismaErrorCode,
+  readJsonBody,
+  VALID_PAYMENT_STATUSES,
+} from "@/lib/api-errors";
 import { prisma } from "@/lib/prisma";
 
 export async function GET() {
+  const auth = await requireApiSession();
+  if (auth.response) return auth.response;
+
   const payments = await prisma.payment.findMany({
     orderBy: { createdAt: "desc" },
     include: { student: true },
@@ -12,32 +22,72 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { studentId, lessonId, amount, status, method, notes } = body;
+  const auth = await requireApiSession();
+  if (auth.response) return auth.response;
 
-  if (!studentId || amount == null) {
-    return NextResponse.json({ error: "Aluno e valor são obrigatórios" }, { status: 400 });
+  const parsed = await readJsonBody<{
+    studentId?: unknown;
+    lessonId?: unknown;
+    amount?: unknown;
+    status?: unknown;
+    method?: unknown;
+    notes?: unknown;
+  }>(req);
+  if (!parsed.ok) return parsed.response;
+
+  const { studentId, lessonId, amount, status, method, notes } = parsed.data;
+
+  if (typeof studentId !== "string" || !studentId.trim() || amount == null) {
+    return NextResponse.json(
+      { error: "Aluno e valor são obrigatórios" },
+      { status: 400 }
+    );
   }
 
-  const payment = await prisma.payment.create({
-    data: {
-      studentId,
-      lessonId: lessonId || null,
-      amount: Number(amount),
-      status: status || "PAGO",
-      method: method?.trim() || null,
-      notes: notes?.trim() || null,
-      paidAt: status === "PAGO" ? new Date() : null,
-    },
-    include: { student: true },
-  });
+  const parsedAmount = Number(amount);
+  if (!Number.isFinite(parsedAmount) || parsedAmount < 0) {
+    return NextResponse.json({ error: "Valor inválido" }, { status: 400 });
+  }
 
-  if (lessonId) {
-    await prisma.lesson.update({
-      where: { id: lessonId },
-      data: { paid: status === "PAGO" },
+  const effectiveStatus =
+    typeof status === "string" && status.length > 0 ? status : "PAGO";
+  if (!VALID_PAYMENT_STATUSES.has(effectiveStatus)) {
+    return NextResponse.json({ error: "Status inválido" }, { status: 400 });
+  }
+
+  const cleanLessonId =
+    typeof lessonId === "string" ? lessonId.trim() || null : null;
+
+  try {
+    const payment = await prisma.payment.create({
+      data: {
+        studentId: studentId.trim(),
+        lessonId: cleanLessonId,
+        amount: parsedAmount,
+        status: effectiveStatus as PaymentStatus,
+        method: typeof method === "string" ? method.trim() || null : null,
+        notes: typeof notes === "string" ? notes.trim() || null : null,
+        paidAt: effectiveStatus === "PAGO" ? new Date() : null,
+      },
+      include: { student: true },
     });
-  }
 
-  return NextResponse.json(payment, { status: 201 });
+    if (cleanLessonId) {
+      await prisma.lesson.update({
+        where: { id: cleanLessonId },
+        data: { paid: effectiveStatus === "PAGO" },
+      });
+    }
+
+    return NextResponse.json(payment, { status: 201 });
+  } catch (err) {
+    const code = getPrismaErrorCode(err);
+    if (code === "P2003" || code === "P2025") {
+      return NextResponse.json(
+        { error: "Aluno ou aula não encontrado" },
+        { status: 404 }
+      );
+    }
+    throw err;
+  }
 }

@@ -45,9 +45,12 @@ export default function LoginForm() {
         <div className="card p-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="stripe-label">Senha</label>
+              <label htmlFor="login-password" className="stripe-label">Senha</label>
               <input
+                id="login-password"
+                name="password"
                 type="password"
+                autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 required
@@ -58,7 +61,7 @@ export default function LoginForm() {
             </div>
 
             {error && (
-              <p className="rounded-lg px-3 py-2 text-sm text-red-600" style={{ backgroundColor: "#fef2f2" }}>
+              <p role="alert" className="rounded-lg px-3 py-2 text-sm text-red-600" style={{ backgroundColor: "#fef2f2" }}>
                 {error}
               </p>
             )}

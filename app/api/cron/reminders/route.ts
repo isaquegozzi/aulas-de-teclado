@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 import { prisma } from "@/lib/prisma";
@@ -6,12 +7,29 @@ import { formatTime } from "@/lib/format";
 
 export const runtime = "nodejs";
 
-const CRON_SECRET = process.env.CRON_SECRET || "";
+function safeSecretEqual(provided: string, expected: string): boolean {
+  const providedDigest = createHash("sha256").update(provided).digest();
+  const expectedDigest = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
 
 export async function GET(req: NextRequest) {
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  if (!cronSecret) {
+    return NextResponse.json(
+      { error: "CRON_SECRET não configurado" },
+      { status: 503 }
+    );
+  }
+
   const auth = req.headers.get("authorization");
-  if (CRON_SECRET && auth !== `Bearer ${CRON_SECRET}`) {
-    return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!auth?.startsWith("Bearer ")) {
+    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
+  }
+
+  const token = auth.slice("Bearer ".length);
+  if (!token || !safeSecretEqual(token, cronSecret)) {
+    return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   }
 
   const now = new Date();
@@ -43,7 +61,8 @@ export async function GET(req: NextRequest) {
       tag: `aula-${lesson.id}`,
     });
     if (res.sent > 0) sent += res.sent;
-    else if (res.total === 0) errors.push(`${lesson.student.name}: sem inscrição push`);
+    else if (res.total === 0)
+      errors.push(`${lesson.student.name}: sem inscrição push`);
   }
 
   return NextResponse.json({

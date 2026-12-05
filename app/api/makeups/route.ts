@@ -1,9 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
+import { requireApiSession } from "@/lib/auth";
+import { getPrismaErrorCode, readJsonBody } from "@/lib/api-errors";
 import { prisma } from "@/lib/prisma";
 import { addDays, startOfDay } from "@/lib/format";
 
 export async function GET() {
+  const auth = await requireApiSession();
+  if (auth.response) return auth.response;
+
   const today = startOfDay(new Date());
   const windowEnd = addDays(today, 14);
 
@@ -26,32 +31,77 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  const body = await req.json();
-  const { studentId, reason, lessonId } = body;
+  const auth = await requireApiSession();
+  if (auth.response) return auth.response;
 
-  if (!studentId || !reason?.trim()) {
-    return NextResponse.json({ error: "Aluno e motivo são obrigatórios" }, { status: 400 });
+  const parsed = await readJsonBody<{
+    studentId?: unknown;
+    reason?: unknown;
+    lessonId?: unknown;
+  }>(req);
+  if (!parsed.ok) return parsed.response;
+
+  const { studentId, reason, lessonId } = parsed.data;
+
+  if (
+    typeof studentId !== "string" ||
+    !studentId.trim() ||
+    typeof reason !== "string" ||
+    !reason.trim()
+  ) {
+    return NextResponse.json(
+      { error: "Aluno e motivo são obrigatórios" },
+      { status: 400 }
+    );
   }
 
-  const credit = await prisma.makeUpCredit.create({
-    data: {
-      studentId,
-      reason: reason.trim(),
-      lessonId: lessonId || null,
-    },
-    include: { student: true },
-  });
-  return NextResponse.json(credit, { status: 201 });
+  try {
+    const credit = await prisma.makeUpCredit.create({
+      data: {
+        studentId: studentId.trim(),
+        reason: reason.trim(),
+        lessonId:
+          typeof lessonId === "string" ? lessonId.trim() || null : null,
+      },
+      include: { student: true },
+    });
+    return NextResponse.json(credit, { status: 201 });
+  } catch (err) {
+    if (getPrismaErrorCode(err) === "P2003") {
+      return NextResponse.json(
+        { error: "Aluno não encontrado" },
+        { status: 404 }
+      );
+    }
+    throw err;
+  }
 }
 
 export async function PUT(req: NextRequest) {
-  const body = await req.json();
-  const { id } = body as { id?: string };
-  if (!id) return NextResponse.json({ error: "id ausente" }, { status: 400 });
+  const auth = await requireApiSession();
+  if (auth.response) return auth.response;
 
-  const credit = await prisma.makeUpCredit.update({
-    where: { id },
-    data: { used: true, usedAt: new Date() },
-  });
-  return NextResponse.json(credit);
+  const parsed = await readJsonBody<{ id?: unknown }>(req);
+  if (!parsed.ok) return parsed.response;
+
+  const id = typeof parsed.data.id === "string" ? parsed.data.id.trim() : "";
+  if (!id) {
+    return NextResponse.json({ error: "id ausente" }, { status: 400 });
+  }
+
+  try {
+    const credit = await prisma.makeUpCredit.update({
+      where: { id },
+      data: { used: true, usedAt: new Date() },
+    });
+    return NextResponse.json(credit);
+  } catch (err) {
+    if (getPrismaErrorCode(err) === "P2025") {
+      return NextResponse.json(
+        { error: "Crédito de reposição não encontrado" },
+        { status: 404 }
+      );
+    }
+    throw err;
+  }
 }

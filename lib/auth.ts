@@ -1,21 +1,23 @@
-import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
+import {
+  COOKIE_NAME,
+  SessionPayload,
+  getSessionSecret,
+  signSessionToken,
+  verifySessionToken,
+} from "@/lib/session-token";
 
-const SECRET = new TextEncoder().encode(process.env.SESSION_SECRET || "dev-secret");
-const COOKIE_NAME = "auth_token";
-
-export type SessionPayload = {
-  name: string;
-  role: "professor";
+export {
+  COOKIE_NAME,
+  getSessionSecret,
+  signSessionToken,
+  verifySessionToken,
 };
+export type { SessionPayload };
 
 export async function createSession(payload: SessionPayload) {
-  const token = await new SignJWT(payload)
-    .setProtectedHeader({ alg: "HS256" })
-    .setIssuedAt()
-    .setExpirationTime("30d")
-    .sign(SECRET);
+  const token = await signSessionToken(payload);
 
   const res = NextResponse.json({ ok: true });
   res.cookies.set(COOKIE_NAME, token, {
@@ -30,7 +32,13 @@ export async function createSession(payload: SessionPayload) {
 
 export async function destroySession() {
   const res = NextResponse.json({ ok: true });
-  res.cookies.set(COOKIE_NAME, "", { path: "/", maxAge: 0 });
+  res.cookies.set(COOKIE_NAME, "", {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
   return res;
 }
 
@@ -39,16 +47,26 @@ export async function getSession(): Promise<SessionPayload | null> {
   const token = cookieStore.get(COOKIE_NAME)?.value;
   if (!token) return null;
 
-  try {
-    const { payload } = await jwtVerify(token, SECRET);
-    return { name: payload.name as string, role: "professor" };
-  } catch {
-    return null;
-  }
+  return verifySessionToken(token);
 }
 
-export async function requireSession() {
-  const session = await getSession();
-  if (!session) return null;
-  return session;
+export async function requireSession(): Promise<SessionPayload | null> {
+  return getSession();
+}
+
+export async function requireApiSession(): Promise<
+  | { session: SessionPayload; response: null }
+  | { session: null; response: NextResponse }
+> {
+  const session = await requireSession();
+  if (!session) {
+    return {
+      session: null,
+      response: NextResponse.json(
+        { error: "Não autenticado" },
+        { status: 401 }
+      ),
+    };
+  }
+  return { session, response: null };
 }
