@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { parseLocalDate } from "@/lib/format";
+import {
+  getAppTimeZone,
+  getDateKeyBoundsInTimeZone,
+  parseLessonDateTimeInput,
+} from "@/lib/timezone";
 
 export const VALID_STUDENT_LEVELS = new Set([
   "INICIANTE",
@@ -64,14 +68,17 @@ export async function readJsonBody<T extends Record<string, unknown>>(
 
 const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-export function parseDateParam(value: string): Date | null {
+export function parseDateParam(
+  value: string,
+  timeZone = getAppTimeZone()
+): Date | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
 
-  const parsed = DATE_ONLY_RE.test(trimmed)
-    ? parseLocalDate(trimmed)
-    : new Date(trimmed);
+  if (DATE_ONLY_RE.test(trimmed)) {
+    return getDateKeyBoundsInTimeZone(trimmed, timeZone)?.start ?? null;
+  }
 
-  if (Number.isNaN(parsed.getTime())) return null;
-  return parsed;
+  const parsed = parseLessonDateTimeInput(trimmed, timeZone);
+  return parsed.ok ? parsed.date : null;
 }

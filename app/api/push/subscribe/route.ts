@@ -3,15 +3,7 @@ export const dynamic = "force-dynamic";
 import { requireApiSession } from "@/lib/auth";
 import { readJsonBody } from "@/lib/api-errors";
 import { prisma } from "@/lib/prisma";
-
-function isValidPushEndpoint(endpoint: string): boolean {
-  try {
-    const parsed = new URL(endpoint);
-    return parsed.protocol === "https:";
-  } catch {
-    return false;
-  }
-}
+import { validatePushEndpoint } from "@/lib/push-endpoint";
 
 export async function POST(req: NextRequest) {
   const auth = await requireApiSession();
@@ -40,31 +32,50 @@ export async function POST(req: NextRequest) {
       ? subscription.keys.auth.trim()
       : "";
 
-  if (!endpoint || !p256dh || !authKey || !isValidPushEndpoint(endpoint)) {
+  if (!endpoint || !p256dh || !authKey) {
     return NextResponse.json(
       { error: "subscription inválida" },
       { status: 400 }
     );
   }
 
+  const endpointCheck = await validatePushEndpoint(endpoint);
+  if (!endpointCheck.ok) {
+    return NextResponse.json(
+      { error: "subscription inválida" },
+      { status: 400 }
+    );
+  }
+
+  const cleanStudentId =
+    typeof studentId === "string" ? studentId.trim() || null : null;
+
   try {
-    let student = null;
-    if (typeof studentId === "string" && studentId.trim()) {
-      student = await prisma.student.findUnique({
-        where: { id: studentId.trim() },
+    let resolvedStudentId: string | null = null;
+    if (cleanStudentId) {
+      const student = await prisma.student.findUnique({
+        where: { id: cleanStudentId },
+        select: { id: true },
       });
+      if (!student) {
+        return NextResponse.json(
+          { error: "Aluno não encontrado" },
+          { status: 404 }
+        );
+      }
+      resolvedStudentId = student.id;
     }
 
     const data = {
-      endpoint,
+      endpoint: endpointCheck.normalizedUrl,
       p256dh,
       auth: authKey,
       userAgent: req.headers.get("user-agent")?.slice(0, 255) ?? null,
-      studentId: student?.id ?? null,
+      studentId: resolvedStudentId,
     };
 
     await prisma.pushSubscription.upsert({
-      where: { endpoint },
+      where: { endpoint: endpointCheck.normalizedUrl },
       create: data,
       update: { ...data, lastUsed: new Date() },
     });

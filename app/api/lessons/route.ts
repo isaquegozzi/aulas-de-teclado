@@ -8,7 +8,13 @@ import {
   VALID_LESSON_STATUSES,
 } from "@/lib/api-errors";
 import { prisma } from "@/lib/prisma";
-import { endOfDay, startOfDay } from "@/lib/format";
+import {
+  getAppTimeZone,
+  getDateKeyBoundsInTimeZone,
+  getDayBoundsInTimeZone,
+} from "@/lib/timezone";
+
+const DATE_ONLY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(req: NextRequest) {
   const auth = await requireApiSession();
@@ -17,27 +23,52 @@ export async function GET(req: NextRequest) {
   const url = new URL(req.url);
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
+  const timeZone = getAppTimeZone();
 
   const dateFilter: { gte?: Date; lte?: Date } = {};
   if (from) {
-    const parsedFrom = parseDateParam(from);
-    if (!parsedFrom) {
-      return NextResponse.json(
-        { error: "Parâmetro 'from' inválido" },
-        { status: 400 }
-      );
+    const trimmed = from.trim();
+    if (DATE_ONLY_RE.test(trimmed)) {
+      const bounds = getDateKeyBoundsInTimeZone(trimmed, timeZone);
+      if (!bounds) {
+        return NextResponse.json(
+          { error: "Parâmetro 'from' inválido" },
+          { status: 400 }
+        );
+      }
+      dateFilter.gte = bounds.start;
+    } else {
+      const parsedFrom = parseDateParam(trimmed, timeZone);
+      if (!parsedFrom) {
+        return NextResponse.json(
+          { error: "Parâmetro 'from' inválido" },
+          { status: 400 }
+        );
+      }
+      dateFilter.gte = getDayBoundsInTimeZone(parsedFrom, timeZone).start;
     }
-    dateFilter.gte = startOfDay(parsedFrom);
   }
   if (to) {
-    const parsedTo = parseDateParam(to);
-    if (!parsedTo) {
-      return NextResponse.json(
-        { error: "Parâmetro 'to' inválido" },
-        { status: 400 }
-      );
+    const trimmed = to.trim();
+    if (DATE_ONLY_RE.test(trimmed)) {
+      const bounds = getDateKeyBoundsInTimeZone(trimmed, timeZone);
+      if (!bounds) {
+        return NextResponse.json(
+          { error: "Parâmetro 'to' inválido" },
+          { status: 400 }
+        );
+      }
+      dateFilter.lte = bounds.end;
+    } else {
+      const parsedTo = parseDateParam(trimmed, timeZone);
+      if (!parsedTo) {
+        return NextResponse.json(
+          { error: "Parâmetro 'to' inválido" },
+          { status: 400 }
+        );
+      }
+      dateFilter.lte = getDayBoundsInTimeZone(parsedTo, timeZone).end;
     }
-    dateFilter.lte = endOfDay(parsedTo);
   }
 
   const lessons = await prisma.lesson.findMany({

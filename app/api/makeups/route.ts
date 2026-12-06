@@ -3,14 +3,22 @@ export const dynamic = "force-dynamic";
 import { requireApiSession } from "@/lib/auth";
 import { getPrismaErrorCode, readJsonBody } from "@/lib/api-errors";
 import { prisma } from "@/lib/prisma";
-import { addDays, startOfDay } from "@/lib/format";
+import {
+  addCalendarDaysToKey,
+  getAppTimeZone,
+  getDateKeyBoundsInTimeZone,
+  getDayBoundsInTimeZone,
+} from "@/lib/timezone";
 
 export async function GET() {
   const auth = await requireApiSession();
   if (auth.response) return auth.response;
 
-  const today = startOfDay(new Date());
-  const windowEnd = addDays(today, 14);
+  const timeZone = getAppTimeZone();
+  const todayBounds = getDayBoundsInTimeZone(new Date(), timeZone);
+  const today = todayBounds.start;
+  const endDateKey = addCalendarDaysToKey(todayBounds.dateKey, 14);
+  const windowEnd = getDateKeyBoundsInTimeZone(endDateKey, timeZone)!.end;
 
   const credits = await prisma.makeUpCredit.findMany({
     where: { used: false, student: { active: true } },

@@ -1,3 +1,9 @@
+import {
+  formatDateKeyInTimeZone,
+  formatMonthKeyInTimeZone,
+  getAppTimeZone,
+} from "@/lib/timezone";
+
 export function formatBRL(value: number) {
   return new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -5,30 +11,36 @@ export function formatBRL(value: number) {
   }).format(value || 0);
 }
 
-export function formatDate(date: Date | string) {
+export function formatDate(date: Date | string, timeZone = getAppTimeZone()) {
   const d = typeof date === "string" ? new Date(date) : date;
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
+    timeZone: getAppTimeZone(timeZone),
   }).format(d);
 }
 
-export function formatDateTime(date: Date | string) {
+export function formatDateTime(
+  date: Date | string,
+  timeZone = getAppTimeZone()
+) {
   const d = typeof date === "string" ? new Date(date) : date;
   return new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: getAppTimeZone(timeZone),
   }).format(d);
 }
 
-export function formatTime(date: Date | string) {
+export function formatTime(date: Date | string, timeZone = getAppTimeZone()) {
   const d = typeof date === "string" ? new Date(date) : date;
   return new Intl.DateTimeFormat("pt-BR", {
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: getAppTimeZone(timeZone),
   }).format(d);
 }
 
@@ -65,15 +77,12 @@ export const MONTHS = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
 
-export function monthKey(d: Date) {
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+export function monthKey(d: Date | string, timeZone = getAppTimeZone()) {
+  return formatMonthKeyInTimeZone(d, timeZone);
 }
 
-export function todayKey() {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
-    d.getDate()
-  ).padStart(2, "0")}`;
+export function todayKey(timeZone = getAppTimeZone()) {
+  return formatDateKeyInTimeZone(new Date(), timeZone);
 }
 
 export function parseLocalDate(value: string) {

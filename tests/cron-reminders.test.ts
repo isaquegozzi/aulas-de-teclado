@@ -29,6 +29,7 @@ describe("GET /api/cron/reminders fail-closed protection & dispatch", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     process.env = { ...originalEnv };
   });
 
@@ -106,5 +107,90 @@ describe("GET /api/cron/reminders fail-closed protection & dispatch", () => {
       notes: ["João: sem inscrição push"],
     });
     expect(mockSendPushToStudent).toHaveBeenCalledTimes(2);
+  });
+
+  it("queries tomorrow's full America/Sao_Paulo day window and formats 22:30 BRT (01:30 UTC next day) accurately", async () => {
+    vi.useFakeTimers();
+    // 2026-03-31T01:30:00.000Z is 2026-03-30 22:30 in America/Sao_Paulo -> tomorrow is 2026-03-31 BRT
+    vi.setSystemTime(new Date("2026-03-31T01:30:00.000Z"));
+    delete process.env.APP_TIMEZONE;
+
+    // Lesson scheduled for 2026-03-31 22:30 BRT = 2026-04-01T01:30:00.000Z
+    const lateEveningLesson = new Date("2026-04-01T01:30:00.000Z");
+    mockPrisma.lesson.findMany.mockResolvedValue([
+      {
+        id: "lesson-late",
+        studentId: "student-1",
+        date: lateEveningLesson,
+        student: { id: "student-1", name: "Clara", active: true },
+      },
+    ]);
+    mockSendPushToStudent.mockResolvedValue({ sent: 1, total: 1 });
+
+    const res = await cronGet(
+      new NextRequest("http://localhost:3000/api/cron/reminders", {
+        headers: { authorization: "Bearer super-secret-cron-token" },
+      })
+    );
+    expect(res.status).toBe(200);
+
+    const queryArg = mockPrisma.lesson.findMany.mock.calls[0]?.[0];
+    expect(queryArg.where.date.gte.toISOString()).toBe(
+      "2026-03-31T03:00:00.000Z"
+    );
+    expect(queryArg.where.date.lte.toISOString()).toBe(
+      "2026-04-01T02:59:59.999Z"
+    );
+    expect(lateEveningLesson.getTime()).toBeGreaterThanOrEqual(
+      queryArg.where.date.gte.getTime()
+    );
+    expect(lateEveningLesson.getTime()).toBeLessThanOrEqual(
+      queryArg.where.date.lte.getTime()
+    );
+
+    expect(mockSendPushToStudent).toHaveBeenCalledWith(
+      "student-1",
+      expect.objectContaining({
+        body: "Você tem aula de teclado amanhã às 22:30.",
+      })
+    );
+  });
+
+  it("respects configurable APP_TIMEZONE when computing reminder window and time", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-03-30T15:00:00.000Z"));
+    process.env.APP_TIMEZONE = "America/Manaus"; // UTC-4
+
+    const lessonDate = new Date("2026-04-01T01:30:00.000Z"); // 2026-03-31 21:30 AMT
+    mockPrisma.lesson.findMany.mockResolvedValue([
+      {
+        id: "lesson-amt",
+        studentId: "student-1",
+        date: lessonDate,
+        student: { id: "student-1", name: "Lucas", active: true },
+      },
+    ]);
+    mockSendPushToStudent.mockResolvedValue({ sent: 1, total: 1 });
+
+    const res = await cronGet(
+      new NextRequest("http://localhost:3000/api/cron/reminders", {
+        headers: { authorization: "Bearer super-secret-cron-token" },
+      })
+    );
+    expect(res.status).toBe(200);
+
+    const queryArg = mockPrisma.lesson.findMany.mock.calls[0]?.[0];
+    expect(queryArg.where.date.gte.toISOString()).toBe(
+      "2026-03-31T04:00:00.000Z"
+    );
+    expect(queryArg.where.date.lte.toISOString()).toBe(
+      "2026-04-01T03:59:59.999Z"
+    );
+    expect(mockSendPushToStudent).toHaveBeenCalledWith(
+      "student-1",
+      expect.objectContaining({
+        body: "Você tem aula de teclado amanhã às 21:30.",
+      })
+    );
   });
 });

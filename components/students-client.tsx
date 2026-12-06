@@ -647,6 +647,7 @@ export default function StudentsClient() {
 
       {detailOpen && detailId && (
         <StudentDetail
+          key={detailId}
           studentId={detailId}
           onClose={() => {
             setDetailOpen(false);

@@ -62,6 +62,10 @@ export default function StudentDetail({ studentId, onClose, onChanged }: Props) 
   }, [studentId]);
 
   useEffect(() => {
+    setData(null);
+    setCreditReason("");
+    setTestMsg("");
+    setTestResult(null);
     void load();
   }, [load]);
 
@@ -158,12 +162,12 @@ export default function StudentDetail({ studentId, onClose, onChanged }: Props) 
                   <button type="button" onClick={() => void handleTogglePush()} className={enabled ? "stripe-btn-secondary" : "stripe-btn-primary"}>
                     {enabled ? "Desativar notificações" : "Ativar notificações"}
                   </button>
-                  <span className="text-xs" style={{ color: enabled ? "#059669" : "#9ca3af" }}>
-                    {enabled ? `${data.pushSubs.length} dispositivo(s)` : "Desativado"}
+                  <span className="text-xs" style={{ color: enabled || data.pushSubs.length > 0 ? "#059669" : "#9ca3af" }}>
+                    {data.pushSubs.length > 0 ? `${data.pushSubs.length} dispositivo(s)` : "Desativado"}
                   </span>
                 </div>
                 {pushError && <p className="text-sm text-red-600">{pushError}</p>}
-                {enabled && (
+                {(enabled || data.pushSubs.length > 0) && (
                   <div className="flex flex-col gap-2 rounded-lg bg-gray-50 p-3 sm:flex-row sm:items-center">
                     <input type="text" value={testMsg} onChange={(e) => setTestMsg(e.target.value)} placeholder="Mensagem de teste..." className="stripe-input flex-1" />
                     <button onClick={sendTest} className="stripe-btn-secondary shrink-0">

@@ -6,7 +6,7 @@ import { readJsonBody } from "@/lib/api-errors";
 import { getClientIp, loginRateLimiter } from "@/lib/rate-limit";
 
 export async function POST(req: NextRequest) {
-  const clientIp = getClientIp(req.headers);
+  const clientIp = getClientIp(req.headers, { directIp: req.ip });
   const rateCheck = loginRateLimiter.check(clientIp);
   if (!rateCheck.allowed) {
     return NextResponse.json(

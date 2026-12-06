@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { formatBRL, formatDate } from "@/lib/format";
+import { formatBRL, formatDate, formatTime } from "@/lib/format";
 
 type Student = { id: string; name: string; color: string | null };
 type Lesson = {
@@ -166,7 +166,7 @@ export default function DashboardClient() {
                           {status.label}
                         </span>
                         <span className="text-sm text-gray-500">
-                          {new Date(l.date).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                          {formatTime(l.date)}
                         </span>
                       </div>
                     </li>
@@ -214,7 +214,7 @@ export default function DashboardClient() {
                     <div className="text-right">
                       <p className="text-sm text-gray-900">{formatDate(l.date)}</p>
                       <p className="text-xs text-gray-500">
-                        {new Date(l.date).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}
+                        {formatTime(l.date)}
                       </p>
                     </div>
                   </li>

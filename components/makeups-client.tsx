@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { formatDate, formatTime } from "@/lib/format";
+import { parseLessonDateTimeInput } from "@/lib/timezone";
 
 type Student = { id: string; name: string; color: string | null };
 type Credit = { id: string; reason: string; used: boolean; usedAt: string | null; createdAt: string; student: Student };
@@ -13,6 +14,7 @@ export default function MakeupsClient() {
   const [students, setStudents] = useState<Student[]>([]);
   const [form, setForm] = useState({ studentId: "", reason: "" });
   const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const [makeupsRes, studentsRes] = await Promise.all([fetch("/api/makeups"), fetch("/api/students")]);
@@ -38,10 +40,37 @@ export default function MakeupsClient() {
   }
 
   async function createMakeupLesson(credit: Credit) {
+    setError(null);
+    setMessage(null);
     const dateStr = prompt("Data e hora da aula de reposição (YYYY-MM-DDTHH:MM):");
-    if (!dateStr) return;
-    const res = await fetch("/api/lessons", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ studentId: credit.student.id, date: new Date(dateStr).toISOString(), durationMin: 60, topic: "Reposição de aula", status: "REPOSICAO", isMakeUp: true }) });
-    if (res.ok) { await markUsed(credit.id); setMessage(`Reposição agendada para ${credit.student.name}!`); void load(); }
+    if (dateStr === null) return;
+
+    const parsedDate = parseLessonDateTimeInput(dateStr);
+    if (!parsedDate.ok) {
+      setError(parsedDate.error);
+      return;
+    }
+
+    const res = await fetch("/api/lessons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        studentId: credit.student.id,
+        date: parsedDate.iso,
+        durationMin: 60,
+        topic: "Reposição de aula",
+        status: "REPOSICAO",
+        isMakeUp: true,
+      }),
+    });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || "Não foi possível agendar a aula de reposição.");
+      return;
+    }
+    await markUsed(credit.id);
+    setMessage(`Reposição agendada para ${credit.student.name}!`);
+    void load();
   }
 
   const openCredits = credits.filter((c) => !c.used);
@@ -54,8 +83,12 @@ export default function MakeupsClient() {
         <p className="mt-1 text-sm text-gray-500">Acompanhe aulas que precisam ser repostas</p>
       </div>
 
+      {error && (
+        <p role="alert" className="rounded-lg px-4 py-2 text-sm text-red-600" style={{ backgroundColor: "#fef2f2" }}>{error}</p>
+      )}
+
       {message && (
-        <p className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "#ecfdf5", color: "#059669" }}>{message}</p>
+        <p role="status" className="rounded-lg px-4 py-2 text-sm" style={{ backgroundColor: "#ecfdf5", color: "#059669" }}>{message}</p>
       )}
 
       <form onSubmit={addCredit} className="card flex flex-col gap-3 p-4 sm:flex-row sm:flex-wrap">

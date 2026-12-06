@@ -1,5 +1,11 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_TIMEZONE:
+      process.env.NEXT_PUBLIC_APP_TIMEZONE ||
+      process.env.APP_TIMEZONE ||
+      "America/Sao_Paulo",
+  },
   async headers() {
     return [
       {

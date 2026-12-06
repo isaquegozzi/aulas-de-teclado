@@ -1,7 +1,15 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { addDays, WEEKDAYS } from "@/lib/format";
+import { formatTime, WEEKDAYS } from "@/lib/format";
+import {
+  addCalendarDaysToKey,
+  formatDateKeyInTimeZone,
+  formatDateKeyPtBr,
+  getWeekdayFromDateKey,
+  getWeekStartDateKey,
+  groupLessonsByDateKey,
+} from "@/lib/timezone";
 import LessonModal from "@/components/lesson-modal";
 
 type Student = { id: string; name: string; color: string | null; lessonValue: number };
@@ -29,81 +37,92 @@ const statusStyles: Record<string, { border: string; bg: string; text: string }>
 };
 
 export default function AgendaClient() {
-  const [weekStart, setWeekStart] = useState(() => {
-    const now = new Date();
-    const day = now.getDay();
-    return addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), -day);
-  });
+  const [weekStartKey, setWeekStartKey] = useState(() => getWeekStartDateKey());
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [students, setStudents] = useState<Student[]>([]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<Lesson | null>(null);
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const days = useMemo(
-    () => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)),
-    [weekStart]
+  const dayKeys = useMemo(
+    () => Array.from({ length: 7 }, (_, i) => addCalendarDaysToKey(weekStartKey, i)),
+    [weekStartKey]
   );
 
   const load = useCallback(async () => {
-    const from = addDays(weekStart, 0);
-    const to = addDays(weekStart, 6);
     const params = new URLSearchParams({
-      from: `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, "0")}-${String(from.getDate()).padStart(2, "0")}`,
-      to: `${to.getFullYear()}-${String(to.getMonth() + 1).padStart(2, "0")}-${String(to.getDate()).padStart(2, "0")}`,
+      from: dayKeys[0],
+      to: dayKeys[6],
     });
     const [lessonsRes, studentsRes] = await Promise.all([
       fetch(`/api/lessons?${params}`),
       fetch("/api/students"),
     ]);
-    setLessons(await lessonsRes.json());
-    setStudents(await studentsRes.json());
-  }, [weekStart]);
+    if (lessonsRes.ok) {
+      setLessons(await lessonsRes.json());
+    }
+    if (studentsRes.ok) {
+      setStudents(await studentsRes.json());
+    }
+  }, [dayKeys]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
-  const lessonsByDay = useMemo(() => {
-    const map = new Map<string, Lesson[]>();
-    for (const l of lessons) {
-      const key = l.date.slice(0, 10);
-      if (!map.has(key)) map.set(key, []);
-      map.get(key)!.push(l);
-    }
-    for (const list of map.values()) list.sort((a, b) => a.date.localeCompare(b.date));
-    return map;
-  }, [lessons]);
+  const lessonsByDay = useMemo(() => groupLessonsByDateKey(lessons), [lessons]);
 
-  const todayStr = useMemo(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  }, []);
+  const todayStr = useMemo(() => formatDateKeyInTimeZone(new Date()), []);
 
   async function handleDelete(id: string) {
     if (!confirm("Excluir esta aula?")) return;
-    await fetch(`/api/lessons/${id}`, { method: "DELETE" });
-    void load();
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/lessons/${id}`, { method: "DELETE" });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error || "Não foi possível excluir a aula.");
+        return;
+      }
+      setModalOpen(false);
+      setEditing(null);
+      void load();
+    } catch {
+      setActionError("Erro de conexão ao excluir a aula.");
+    }
   }
 
   async function handleStatusChange(id: string, status: string) {
-    await fetch(`/api/lessons/${id}`, {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ status }),
-    });
-    void load();
+    setActionError(null);
+    try {
+      const res = await fetch(`/api/lessons/${id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error || "Não foi possível atualizar o status da aula.");
+        return;
+      }
+      setModalOpen(false);
+      setEditing(null);
+      void load();
+    } catch {
+      setActionError("Erro de conexão ao atualizar o status da aula.");
+    }
   }
 
-  function openNew(day: Date) {
+  function openNew(dateKey: string) {
+    setActionError(null);
     setEditing(null);
-    setSelectedDate(
-      `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`
-    );
+    setSelectedDate(dateKey);
     setModalOpen(true);
   }
 
   function openEdit(lesson: Lesson) {
+    setActionError(null);
     setEditing(lesson);
     setSelectedDate(null);
     setModalOpen(true);
@@ -115,13 +134,18 @@ export default function AgendaClient() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Agenda</h1>
           <p className="mt-1 text-sm text-gray-500">
-            {days[0].toLocaleDateString("pt-BR", { day: "2-digit", month: "long" })} —{" "}
-            {days[6].toLocaleDateString("pt-BR", { day: "2-digit", month: "long", year: "numeric" })}
+            {formatDateKeyPtBr(dayKeys[0], { day: "2-digit", month: "long" })} —{" "}
+            {formatDateKeyPtBr(dayKeys[6], {
+              day: "2-digit",
+              month: "long",
+              year: "numeric",
+            })}
           </p>
         </div>
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setWeekStart((w) => addDays(w, -7))}
+            type="button"
+            onClick={() => setWeekStartKey((w) => addCalendarDaysToKey(w, -7))}
             className="stripe-btn-secondary"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -129,16 +153,15 @@ export default function AgendaClient() {
             </svg>
           </button>
           <button
-            onClick={() => {
-              const now = new Date();
-              setWeekStart(addDays(new Date(now.getFullYear(), now.getMonth(), now.getDate()), -now.getDay()));
-            }}
+            type="button"
+            onClick={() => setWeekStartKey(getWeekStartDateKey())}
             className="stripe-btn-secondary"
           >
             Hoje
           </button>
           <button
-            onClick={() => setWeekStart((w) => addDays(w, 7))}
+            type="button"
+            onClick={() => setWeekStartKey((w) => addCalendarDaysToKey(w, 7))}
             className="stripe-btn-secondary"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -146,7 +169,8 @@ export default function AgendaClient() {
             </svg>
           </button>
           <button
-            onClick={() => openNew(days[0])}
+            type="button"
+            onClick={() => openNew(dayKeys[0])}
             className="stripe-btn-primary"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
@@ -157,11 +181,22 @@ export default function AgendaClient() {
         </div>
       </div>
 
+      {actionError && (
+        <p
+          role="alert"
+          className="rounded-lg px-4 py-2 text-sm text-red-600"
+          style={{ backgroundColor: "#fef2f2" }}
+        >
+          {actionError}
+        </p>
+      )}
+
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7">
-        {days.map((day) => {
-          const key = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
+        {dayKeys.map((key) => {
           const dayLessons = lessonsByDay.get(key) || [];
           const isToday = key === todayStr;
+          const weekdayIndex = getWeekdayFromDateKey(key);
+          const dayNumber = key.slice(8, 10);
           return (
             <div
               key={key}
@@ -175,12 +210,12 @@ export default function AgendaClient() {
                 <p className={`text-xs font-medium ${
                   isToday ? "text-white" : "text-gray-500"
                 }`}>
-                  {WEEKDAYS[day.getDay()]}
+                  {WEEKDAYS[weekdayIndex]}
                 </p>
                 <p className={`text-sm font-semibold ${
                   isToday ? "text-white" : "text-gray-900"
                 }`}>
-                  {String(day.getDate()).padStart(2, "0")}
+                  {dayNumber}
                 </p>
               </div>
               <div className="min-h-[120px] space-y-1.5 p-2">
@@ -188,13 +223,11 @@ export default function AgendaClient() {
                   <p className="py-4 text-center text-xs text-gray-300">—</p>
                 )}
                 {dayLessons.map((l) => {
-                  const time = new Date(l.date).toLocaleTimeString("pt-BR", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                  });
+                  const time = formatTime(l.date);
                   const s = statusStyles[l.status] || statusStyles.AGENDADA;
                   return (
                     <button
+                      type="button"
                       key={l.id}
                       className="w-full cursor-pointer rounded-md border px-2 py-1.5 text-left transition-colors hover:shadow-sm"
                       style={{ borderColor: s.border, backgroundColor: s.bg }}
@@ -226,17 +259,20 @@ export default function AgendaClient() {
           students={students}
           editing={editing}
           initialDate={selectedDate}
+          actionError={actionError}
           onClose={() => {
+            setActionError(null);
             setModalOpen(false);
             setEditing(null);
           }}
           onSaved={() => {
+            setActionError(null);
             setModalOpen(false);
             setEditing(null);
             void load();
           }}
-          onDelete={editing ? () => handleDelete(editing.id) : undefined}
-          onStatusChange={editing ? (s) => handleStatusChange(editing.id, s) : undefined}
+          onDelete={editing ? () => void handleDelete(editing.id) : undefined}
+          onStatusChange={editing ? (s) => void handleStatusChange(editing.id, s) : undefined}
         />
       )}
     </div>

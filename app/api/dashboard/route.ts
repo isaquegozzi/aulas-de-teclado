@@ -2,7 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 export const dynamic = "force-dynamic";
 import { requireApiSession } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { startOfDay, endOfDay, monthKey } from "@/lib/format";
+import {
+  formatMonthKeyInTimeZone,
+  getAppTimeZone,
+  getDayBoundsInTimeZone,
+  getMonthBoundsInTimeZone,
+} from "@/lib/timezone";
 
 const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
 
@@ -20,20 +25,18 @@ export async function GET(req: NextRequest) {
   }
 
   const now = new Date();
-  const today = startOfDay(now);
+  const timeZone = getAppTimeZone();
+  const { start: today, end: todayEnd } = getDayBoundsInTimeZone(now, timeZone);
 
-  const monthStart = month
-    ? new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)) - 1, 1)
-    : new Date(now.getFullYear(), now.getMonth(), 1);
-  const monthEnd = new Date(
-    monthStart.getFullYear(),
-    monthStart.getMonth() + 1,
-    0,
-    23,
-    59,
-    59,
-    999
-  );
+  const resolvedMonth = month ?? formatMonthKeyInTimeZone(now, timeZone);
+  const monthBounds = getMonthBoundsInTimeZone(resolvedMonth, timeZone);
+  if (!monthBounds) {
+    return NextResponse.json(
+      { error: "Parâmetro 'month' inválido (use YYYY-MM)" },
+      { status: 400 }
+    );
+  }
+  const { start: monthStart, end: monthEnd } = monthBounds;
 
   const [
     totalStudents,
@@ -56,7 +59,7 @@ export async function GET(req: NextRequest) {
     }),
     prisma.lesson.findMany({
       where: {
-        date: { gte: today, lte: endOfDay(now) },
+        date: { gte: today, lte: todayEnd },
         status: { in: ["AGENDADA", "REPOSICAO", "CONCLUIDA"] },
       },
       orderBy: { date: "asc" },
@@ -87,6 +90,6 @@ export async function GET(req: NextRequest) {
     monthlyRevenue,
     monthlyPending,
     outstandingCredits,
-    monthLabel: monthKey(monthStart),
+    monthLabel: resolvedMonth,
   });
 }

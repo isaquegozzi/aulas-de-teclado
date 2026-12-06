@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { formatBRL, formatDate } from "@/lib/format";
+import {
+  filterLessonsByMonthKey,
+  formatMonthKeyInTimeZone,
+} from "@/lib/timezone";
 
 type Student = { id: string; name: string; color: string | null; lessonValue: number };
 type Lesson = { id: string; date: string; status: string; value: number; paid: boolean; student: Student };
@@ -10,21 +14,21 @@ type Summary = { totalStudents: number; activeStudents: number; monthlyRevenue: 
 export default function FinancesClient() {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [summary, setSummary] = useState<Summary | null>(null);
-  const [month, setMonth] = useState(() => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-  });
+  const [month, setMonth] = useState(() => formatMonthKeyInTimeZone(new Date()));
 
   const load = useCallback(async () => {
     const [lessonsRes, dashRes] = await Promise.all([fetch("/api/lessons"), fetch(`/api/dashboard?month=${month}`)]);
-    setLessons(await lessonsRes.json());
-    setSummary(await dashRes.json());
+    if (lessonsRes.ok) setLessons(await lessonsRes.json());
+    if (dashRes.ok) setSummary(await dashRes.json());
   }, [month]);
 
   useEffect(() => { void load(); }, [load]);
 
   const monthLessons = useMemo(
-    () => lessons.filter((l) => l.date.startsWith(month)).filter((l) => l.status !== "CANCELADA" && l.status !== "FALTA").sort((a, b) => b.date.localeCompare(a.date)),
+    () =>
+      filterLessonsByMonthKey(lessons, month)
+        .filter((l) => l.status !== "CANCELADA" && l.status !== "FALTA")
+        .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()),
     [lessons, month]
   );
 

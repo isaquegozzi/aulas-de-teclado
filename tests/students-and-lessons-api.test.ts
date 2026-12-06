@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
-const { mockPrisma } = vi.hoisted(() => ({
-  mockPrisma: {
+const { mockPrisma } = vi.hoisted(() => {
+  const client = {
     student: {
       count: vi.fn(),
       findMany: vi.fn(),
@@ -28,8 +28,10 @@ const { mockPrisma } = vi.hoisted(() => ({
       findMany: vi.fn(),
       create: vi.fn(),
     },
-  },
-}));
+    $transaction: vi.fn(),
+  };
+  return { mockPrisma: client };
+});
 
 vi.mock("@/lib/auth", () => ({
   requireApiSession: async () => ({
@@ -206,14 +208,17 @@ describe("students API validation, active toggle & delete/archive rules", () => 
 describe("lessons, dashboard, makeups & payments business logic", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockPrisma.$transaction.mockImplementation(
+      async (cb: (tx: typeof mockPrisma) => Promise<unknown>) => cb(mockPrisma)
+    );
   });
 
-  it("preserves both gte and lte filters when querying lessons with from & to", async () => {
+  it("preserves both gte and lte filters in America/Sao_Paulo bounds when querying lessons with from & to", async () => {
     mockPrisma.lesson.findMany.mockResolvedValue([]);
 
     const res = await lessonsGet(
       new NextRequest(
-        "http://localhost:3000/api/lessons?from=2026-08-01&to=2026-08-07"
+        "http://localhost:3000/api/lessons?from=2026-03-31&to=2026-03-31"
       )
     );
     expect(res.status).toBe(200);
@@ -221,8 +226,11 @@ describe("lessons, dashboard, makeups & payments business logic", () => {
     const callArg = mockPrisma.lesson.findMany.mock.calls[0]?.[0];
     expect(callArg.where.date.gte).toBeInstanceOf(Date);
     expect(callArg.where.date.lte).toBeInstanceOf(Date);
-    expect(callArg.where.date.gte.getTime()).toBeLessThan(
-      callArg.where.date.lte.getTime()
+    expect(callArg.where.date.gte.toISOString()).toBe(
+      "2026-03-31T03:00:00.000Z"
+    );
+    expect(callArg.where.date.lte.toISOString()).toBe(
+      "2026-04-01T02:59:59.999Z"
     );
   });
 
@@ -301,17 +309,30 @@ describe("lessons, dashboard, makeups & payments business logic", () => {
     mockPrisma.makeUpCredit.count.mockResolvedValue(2);
 
     const res = await dashboardGet(
-      new NextRequest("http://localhost:3000/api/dashboard?month=2026-08")
+      new NextRequest("http://localhost:3000/api/dashboard?month=2026-03")
     );
     expect(res.status).toBe(200);
     const json = await res.json();
     expect(json.monthlyRevenue).toBe(120);
     expect(json.monthlyPending).toBe(100);
     expect(json.outstandingCredits).toBe(2);
-    expect(json.monthLabel).toBe("2026-08");
+    expect(json.monthLabel).toBe("2026-03");
+
+    const monthQueryArg = mockPrisma.lesson.findMany.mock.calls[2]?.[0];
+    expect(monthQueryArg.where.date.gte.toISOString()).toBe(
+      "2026-03-01T03:00:00.000Z"
+    );
+    expect(monthQueryArg.where.date.lte.toISOString()).toBe(
+      "2026-04-01T02:59:59.999Z"
+    );
   });
 
-  it("sets paidAt and updates lesson.paid when POST /api/payments omits status", async () => {
+  it("wraps payment creation and lesson update in $transaction and validates studentId ownership", async () => {
+    mockPrisma.student.findUnique.mockResolvedValue({ id: "st-1" });
+    mockPrisma.lesson.findUnique.mockResolvedValue({
+      id: "les-1",
+      studentId: "st-1",
+    });
     mockPrisma.payment.create.mockResolvedValue({
       id: "pay-1",
       status: "PAGO",
@@ -327,18 +348,96 @@ describe("lessons, dashboard, makeups & payments business logic", () => {
       })
     );
     expect(res.status).toBe(201);
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.student.findUnique).toHaveBeenCalledWith({
+      where: { id: "st-1" },
+      select: { id: true },
+    });
+    expect(mockPrisma.lesson.findUnique).toHaveBeenCalledWith({
+      where: { id: "les-1" },
+      select: { id: true, studentId: true },
+    });
     expect(mockPrisma.payment.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
+          studentId: "st-1",
+          lessonId: "les-1",
           status: "PAGO",
           paidAt: expect.any(Date),
         }),
       })
     );
     expect(mockPrisma.lesson.update).toHaveBeenCalledWith({
-      where: { id: "les-1" },
+      where: { id: "les-1", studentId: "st-1" },
       data: { paid: true },
     });
+  });
+
+  it("rejects POST /api/payments when student or lesson is missing or lesson belongs to another student", async () => {
+    // Missing student -> 404
+    mockPrisma.student.findUnique.mockResolvedValueOnce(null);
+    const missingStudent = await paymentsPost(
+      jsonReq("/api/payments", "POST", { studentId: "missing", amount: 100 })
+    );
+    expect(missingStudent.status).toBe(404);
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+
+    // Missing lesson -> 404
+    mockPrisma.student.findUnique.mockResolvedValueOnce({ id: "st-1" });
+    mockPrisma.lesson.findUnique.mockResolvedValueOnce(null);
+    const missingLesson = await paymentsPost(
+      jsonReq("/api/payments", "POST", {
+        studentId: "st-1",
+        lessonId: "les-missing",
+        amount: 100,
+      })
+    );
+    expect(missingLesson.status).toBe(404);
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+
+    // Cross-student lesson ownership mismatch -> 400
+    mockPrisma.student.findUnique.mockResolvedValueOnce({ id: "st-1" });
+    mockPrisma.lesson.findUnique.mockResolvedValueOnce({
+      id: "les-of-other",
+      studentId: "st-2",
+    });
+    const mismatch = await paymentsPost(
+      jsonReq("/api/payments", "POST", {
+        studentId: "st-1",
+        lessonId: "les-of-other",
+        amount: 100,
+      })
+    );
+    expect(mismatch.status).toBe(400);
+    expect(mockPrisma.payment.create).not.toHaveBeenCalled();
+    expect(mockPrisma.lesson.update).not.toHaveBeenCalled();
+
+    // Payment without lessonId succeeds inside transaction without updating any lesson
+    mockPrisma.student.findUnique.mockResolvedValueOnce({ id: "st-1" });
+    mockPrisma.payment.create.mockResolvedValueOnce({
+      id: "pay-2",
+      studentId: "st-1",
+      lessonId: null,
+      amount: 80,
+      status: "PAGO",
+    });
+    const noLesson = await paymentsPost(
+      jsonReq("/api/payments", "POST", { studentId: "st-1", amount: 80 })
+    );
+    expect(noLesson.status).toBe(201);
+    expect(mockPrisma.lesson.update).not.toHaveBeenCalled();
+
+    // Invalid amount types (booleans, empty/whitespace strings, arrays/objects) -> 400
+    for (const badAmount of [true, false, "", "   ", [], {}]) {
+      const badRes = await paymentsPost(
+        jsonReq("/api/payments", "POST", {
+          studentId: "st-1",
+          amount: badAmount,
+        })
+      );
+      expect(badRes.status, `expected 400 for amount=${JSON.stringify(badAmount)}`).toBe(400);
+    }
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(4);
   });
 
   it("creates makeup credits and returns 404 when marking missing credit as used", async () => {

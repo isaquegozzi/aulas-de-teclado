@@ -2,6 +2,7 @@ import { SignJWT } from "jose/jwt/sign";
 import { jwtVerify } from "jose/jwt/verify";
 
 export const COOKIE_NAME = "auth_token";
+export const MIN_PROD_SESSION_SECRET_LENGTH = 32;
 
 const DEV_FALLBACK_SECRET =
   "dev-only-insecure-session-secret-do-not-use-in-production";
@@ -9,8 +10,10 @@ const DEV_FALLBACK_SECRET =
 const FORBIDDEN_PROD_SECRETS = new Set([
   "dev-secret",
   "gerar-comprida-e-aleatoria",
+  "gerar-comprida-e-aleatoria-com-32-chars-min",
   "changeme",
   "secret",
+  DEV_FALLBACK_SECRET,
 ]);
 
 export type SessionPayload = {
@@ -22,9 +25,13 @@ export function getSessionSecret(): Uint8Array {
   const secret = process.env.SESSION_SECRET?.trim();
 
   if (process.env.NODE_ENV === "production") {
-    if (!secret || FORBIDDEN_PROD_SECRETS.has(secret)) {
+    if (
+      !secret ||
+      secret.length < MIN_PROD_SESSION_SECRET_LENGTH ||
+      FORBIDDEN_PROD_SECRETS.has(secret.toLowerCase())
+    ) {
       throw new Error(
-        "SESSION_SECRET ausente ou inseguro em produção. Defina uma chave aleatória forte."
+        `SESSION_SECRET ausente, curto (< ${MIN_PROD_SESSION_SECRET_LENGTH} caracteres) ou inseguro em produção. Defina uma chave aleatória forte com pelo menos ${MIN_PROD_SESSION_SECRET_LENGTH} caracteres.`
       );
     }
     return new TextEncoder().encode(secret);

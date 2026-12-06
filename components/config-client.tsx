@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { formatDate } from "@/lib/format";
 import { usePushSubscription } from "@/lib/use-push";
 
 type Student = { id: string; name: string; color: string | null };
@@ -84,7 +85,7 @@ export default function ConfigClient() {
                     )}
                   </td>
                   <td className="max-w-[200px] truncate px-5 py-3 text-xs text-gray-500">{s.userAgent || "—"}</td>
-                  <td className="whitespace-nowrap px-5 py-3 text-xs text-gray-500">{new Date(s.createdAt).toLocaleDateString("pt-BR")}</td>
+                  <td className="whitespace-nowrap px-5 py-3 text-xs text-gray-500">{formatDate(s.createdAt)}</td>
                   <td className="max-w-[200px] truncate px-5 py-3 text-xs text-gray-400">{s.endpoint}</td>
                 </tr>
               ))}
@@ -111,7 +112,7 @@ export default function ConfigClient() {
                 ) : (
                   <span className="text-sm text-gray-400">Professor (geral)</span>
                 )}
-                <span className="shrink-0 text-xs text-gray-500">{new Date(s.createdAt).toLocaleDateString("pt-BR")}</span>
+                <span className="shrink-0 text-xs text-gray-500">{formatDate(s.createdAt)}</span>
               </div>
               <p className="mt-1 truncate text-xs text-gray-400">{s.userAgent || "—"}</p>
               <p className="mt-0.5 truncate text-[11px] text-gray-300">{s.endpoint}</p>

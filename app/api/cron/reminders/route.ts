@@ -4,6 +4,7 @@ export const dynamic = "force-dynamic";
 import { prisma } from "@/lib/prisma";
 import { sendPushToStudent } from "@/lib/push";
 import { formatTime } from "@/lib/format";
+import { getAppTimeZone, getTomorrowBoundsInTimeZone } from "@/lib/timezone";
 
 export const runtime = "nodejs";
 
@@ -33,13 +34,8 @@ export async function GET(req: NextRequest) {
   }
 
   const now = new Date();
-  const tomorrow = new Date(now);
-  tomorrow.setDate(now.getDate() + 1);
-
-  const start = new Date(tomorrow);
-  start.setHours(0, 0, 0, 0);
-  const end = new Date(tomorrow);
-  end.setHours(23, 59, 59, 999);
+  const timeZone = getAppTimeZone();
+  const { start, end } = getTomorrowBoundsInTimeZone(now, timeZone);
 
   const lessons = await prisma.lesson.findMany({
     where: {
@@ -56,7 +52,7 @@ export async function GET(req: NextRequest) {
   for (const lesson of lessons) {
     const res = await sendPushToStudent(lesson.studentId, {
       title: `Lembrete de aula - ${lesson.student.name}`,
-      body: `Você tem aula de teclado amanhã às ${formatTime(lesson.date)}.`,
+      body: `Você tem aula de teclado amanhã às ${formatTime(lesson.date, timeZone)}.`,
       url: "/",
       tag: `aula-${lesson.id}`,
     });
